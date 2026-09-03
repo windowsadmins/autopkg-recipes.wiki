@@ -144,6 +144,13 @@ Under `pkgs/`, at the path given by `cimian_subdirectory` — `apps/browsers` fo
 `apps/dev` for Git, and so on. The pkgsinfo item goes under `pkgsinfo/`, the generated
 catalogs under `catalogs/`, and icons under `icons/`.
 
+### I set a key in a pkgsinfo and nothing happened. Why no error?
+
+The pkgsinfo reader ignores unmatched properties, so a misspelled or unsupported key is
+dropped silently rather than rejected. Nothing validates a pkgsinfo against the schema.
+Check the spelling on [Cimian Import Keys](Cimian-Import-Keys) — and note that a top-level
+`installer_type` does not survive catalog generation; what clients read is `installer.type`.
+
 ### Can I use these recipes to target something other than Cimian?
 
 Not directly. `CimianImporter` is the terminal processor and writes to a Cimian repo. The

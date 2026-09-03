@@ -39,7 +39,7 @@ client until that has run.
 | `cimian_info_category` | `CimianInfoCreator` | `category` | Single value. |
 | `cimian_info_developer` | `CimianInfoCreator` | `developer` | Vendor as displayed. |
 | `cimian_info_icon_name` | `CimianInfoCreator` | `icon_name` | Names a file in the repo's icon store; does not create one. |
-| `installer_type` | both | `installer_type`, and `installer.type` | `msi`, `exe` or `msix` in this repo. |
+| `installer_type` | both | `installer.type` | `msi`, `exe` or `msix` in this repo. See the note below — the key that reaches clients is nested. |
 | `catalogs` | `CimianImporter` | `catalogs` | Always `[Development, Testing]` here. |
 | `supported_architectures` | `CimianImporter` | `supported_architectures` | `x64`, `arm64`, or both. |
 | `unattended_install` | `CimianImporter` | `unattended_install` | `true` in all 32 recipes. |
@@ -50,7 +50,41 @@ client until that has run.
 | `cimian_subdirectory` | `CimianImporter` | determines `installer.location` | The path under the repo where the item is stored. |
 | `pkg_path` | both | source for `installer.hash` and `installer.size` | Not a key itself. |
 
-Two of those need expanding.
+Three of those need expanding.
+
+### `installer_type` is not the key clients read
+
+The recipe argument is called `installer_type`, and a top-level `installer_type:` key does
+exist in the model `makepkginfo` emits. It is **not** in the model `makecatalogs` reads, so
+a top-level `installer_type` is dropped when catalogs are generated and never reaches a
+client. What the client actually dispatches on is `installer.type`, inside the `installer:`
+block.
+
+This does not break the recipes here — `CimianImporter` is responsible for producing a
+usable `installer:` block — but it matters when you read a generated pkgsinfo and try to
+reason about it, and it is the reason this page lists `installer.type` as the destination.
+
+Accepted values for `installer.type`, from the client's install dispatch:
+
+| Value | Handling |
+|---|---|
+| `msi` | Windows Installer |
+| `exe` | Executable installer |
+| `msix`, `appx` | MSIX/APPX package |
+| `powershell`, `ps1` | PowerShell script installer |
+| `nupkg` | NuGet package |
+| `chocolatey` | Chocolatey package |
+| `nopkg`, `script` | No payload; runs `install_script` |
+| `pkg` | Cimian `.pkg`, being retired |
+| anything else | Silently falls through to the `exe` path |
+
+That last row is worth internalising: an unrecognised or misspelled type does not error, it
+is treated as an EXE. When the type is empty, it is inferred from the cached file's
+extension instead.
+
+The same tolerance applies repo-wide. The pkgsinfo reader ignores unmatched properties, so
+a misspelled key anywhere in a pkgsinfo produces no error at all — it is simply dropped.
+Nothing validates a pkgsinfo against the schema.
 
 ### `installer_switches` and the `installer:` block
 
@@ -115,7 +149,7 @@ Keys not set are omitted from the output entirely rather than emitted as null.
 
 | Key | Type | Set by a recipe here | Notes |
 |---|---|---|---|
-| `supported_architectures` | list of string | yes | |
+| `supported_architectures` | list of string | yes | `amd64` and `x86_64` are normalised to `x64` on the client. |
 | `minimum_os_version` | string | no | |
 | `maximum_os_version` | string | no | |
 | `minimum_cimian_version` | string | no | Refuses the item on older clients. |
@@ -127,13 +161,12 @@ Keys not set are omitted from the output entirely rather than emitted as null.
 | Key | Type | Set by a recipe here | Notes |
 |---|---|---|---|
 | `installer` | mapping | indirectly | The block described above. |
-| `installer_type` | string | yes | |
-| `unattended_install` | boolean | yes | |
-| `unattended_uninstall` | boolean | yes | |
-| `uninstallable` | boolean | no | |
+| `unattended_install` | boolean | yes | Defaults to `false` when absent. |
+| `unattended_uninstall` | boolean | yes | Defaults to `false` when absent. |
+| `uninstallable` | boolean | no | Defaults to `true` on the client. Set `false` to opt an item out of removal entirely. |
 | `uninstaller` | list of installer mappings | no | A sequence, not a scalar. An earlier scalar `uninstaller_path` was declared in one model only, so it was stripped at catalog time and silently ignored by clients — do not use it. |
 | `blocking_applications` | list of string | yes (5 recipes) | |
-| `restart_action` | string | no | |
+| `restart_action` | string | no | `RequireRestart`, `RecommendRestart`, `RequireLogout`, `RecommendLogout` or `None`. All four non-`None` values defer the item while a user is active. |
 | `installer_timeout` | integer (seconds) | no | Per-item override of the fleet installer timeout, for payloads that legitimately run long. |
 | `force_install_after_date` | datetime | no | |
 | `install_window` | mapping (`start`, `end`, `weekdays`) | no | Time window during which installation is allowed. |
@@ -214,10 +247,14 @@ cosmetic in its effect on suppression state.
 
 ## Verification
 
-`installer.hash` is computed at import time over the artefact that was downloaded, and the
-client verifies the item it downloads against it. That protects the repo-to-endpoint path.
-It does not attest that the artefact was the vendor's intended build, because nothing in
-this recipe collection verifies a code signature or a vendor-published checksum. See
+`installer.hash` is computed at import time over the artefact that was downloaded. The
+client hashes what it downloads with SHA-256 and compares; a mismatch deletes the temporary
+file and re-downloads. That protects the repo-to-endpoint path.
+
+Two limits are worth stating plainly. If `installer.hash` is absent or empty, **no
+verification happens at all** — the download is accepted unconditionally. And the hash does
+not attest that the artefact was the vendor's intended build, because nothing in this recipe
+collection verifies a code signature or a vendor-published checksum. See
 [Troubleshooting](Troubleshooting#code-signature-and-hash-verification).
 
 Never hand-edit a hash. It is a verification value; recomputing one by hand to make an

@@ -160,6 +160,12 @@ can rescue it. When a catalog holds several items with the same `name`, the one 
 greatest version wins. A package stamped with an inflated version therefore stays the
 selected item forever, and every genuinely newer import loses the comparison.
 
+There is no plausibility check anywhere in that path. A non-numeric segment is read as
+zero rather than rejected, and a version string that cannot be parsed at all compares as
+*equal* rather than failing — which means the item that happened to be seen first wins,
+and the outcome depends on catalog iteration order rather than on anything you control.
+Nothing validates a version, so nothing will tell you it is wrong.
+
 The canonical example is in this repo. Mozilla's Windows-on-ARM installer is a small stub,
 and its `FileVersion` resource describes the stub — around `18.x` — while Firefox itself
 is in the 140s. Read naively, that stub version is *lower*, but the same class of defect
@@ -211,13 +217,17 @@ What you do have:
 | Control | Where it comes from | What it covers |
 |---|---|---|
 | HTTPS to the vendor's own host | `URLDownloader` | Transport, and that the host is who it claims |
-| Installer item hash in the pkgsinfo | `CimianImporter` computes it at import | That the artefact Cimian downloads to an endpoint is the artefact that was imported |
+| `installer.hash` in the pkgsinfo | `CimianImporter` computes it at import; the client verifies with SHA-256 | That the artefact Cimian downloads to an endpoint is the artefact that was imported |
 | Override trust info | `autopkg verify-trust-info`, if you use overrides | That the recipe itself has not changed unreviewed |
 
 The installer item hash is worth being precise about. It is computed at import time over
 whatever `URLDownloader` fetched, so it guarantees the endpoint receives the same bytes the
 importer saw — it does not attest that those bytes were the vendor's intended artefact. The
 hash protects the repo-to-endpoint path, not the vendor-to-repo path.
+
+It also only protects anything when it is present. If `installer.hash` is absent or empty,
+the client accepts the download unconditionally with no verification and no warning. That is
+a good reason to look at a generated pkgsinfo at least once for any new application.
 
 ### Symptom: a client reports a hash mismatch on an installer item
 
@@ -228,6 +238,18 @@ interrupted import, or a repo sync that overwrote a file without updating its pk
 **Fix.** Re-run the recipe so importer and pkgsinfo are regenerated together. Never
 recompute a hash by hand and paste it into the pkgsinfo: the hash is a verification value,
 and hand-editing it converts a detected corruption into an undetected one.
+
+### Symptom: a key you set in a pkgsinfo has no effect
+
+**Cause.** It was misspelled, or it is a key the catalog model does not carry. The pkgsinfo
+reader ignores unmatched properties, so neither case produces an error — the key is simply
+dropped, silently, and the item behaves as though you never set it.
+
+**Fix.** Check the spelling against [Cimian Import Keys](Cimian-Import-Keys). Note in
+particular that `installer_type` at the top level does not survive catalog generation —
+what clients read is `installer.type` inside the `installer:` block — and that a scalar
+`uninstaller_path` was removed for exactly this reason: it was declared in one model only,
+so setting it did nothing at all.
 
 ### Symptom: you want signature verification and there isn't any
 
